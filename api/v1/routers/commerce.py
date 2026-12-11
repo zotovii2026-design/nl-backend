@@ -193,7 +193,7 @@ async def attach_listing_to_product(
     listing = await db.scalar(select(MarketplaceListing).where(MarketplaceListing.id == payload.listing_id, MarketplaceListing.organization_id == organization_id))
     if product is None or listing is None:
         raise HTTPException(status_code=404, detail="Товар или артикул не найден")
-    if listing.product_id == product.id:
+    if listing.product_id == product.id and payload.product_variant_id is None:
         raise HTTPException(status_code=409, detail="Артикул уже входит в это сопоставление")
 
     target_variants = (await db.execute(select(ProductVariant).where(ProductVariant.organization_id == organization_id, ProductVariant.product_id == product.id))).scalars().all()
@@ -202,14 +202,18 @@ async def attach_listing_to_product(
     for variant in target_variants:
         variants_by_name.setdefault(_variant_key(variant.variant_name), []).append(variant)
 
+    if payload.product_variant_id is not None:
+        if len(listing_variants) != 1 or payload.product_variant_id not in {v.id for v in target_variants}:
+            raise HTTPException(400, "Вариант должен принадлежать выбранному общему товару; явная связь доступна для одного Ozon-варианта")
+    previous_variants = [str(v.product_variant_id) if v.product_variant_id else "unmatched" for v in listing_variants]
     matched = 0
     for listing_variant in listing_variants:
         candidates = variants_by_name.get(_variant_key(listing_variant.variant_name), [])
-        if len(candidates) == 1:
-            listing_variant.product_variant_id = candidates[0].id
+        if payload.product_variant_id is not None:
+            listing_variant.product_variant_id = payload.product_variant_id
             matched += 1
-        elif len(target_variants) == 1 and len(listing_variants) == 1:
-            listing_variant.product_variant_id = target_variants[0].id
+        elif len(candidates) == 1 and _variant_key(listing_variant.variant_name):
+            listing_variant.product_variant_id = candidates[0].id
             matched += 1
         else:
             listing_variant.product_variant_id = None
@@ -222,7 +226,7 @@ async def attach_listing_to_product(
         previous_product_id=previous_product_id,
         product_id=product.id,
         action="attach",
-        reason=(payload.reason or "Ручное сопоставление в Справочнике общем").strip()[:500],
+        reason=((payload.reason or "Ручное сопоставление в Справочнике общем").strip() + " | variants: " + ",".join(previous_variants) + " -> " + ",".join(str(v.product_variant_id) if v.product_variant_id else "unmatched" for v in listing_variants))[:500],
         created_by_user_id=current_user.id,
     ))
     await db.commit()
@@ -261,3 +265,55 @@ async def resolve_legacy_entity(
     if identity is None:
         raise HTTPException(status_code=404, detail="Product entity is not mapped")
     return identity
+
+
+@router.post("/ozon/catalog/sync")
+async def sync_ozon_catalog_endpoint(org_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    from services.ozon_catalog import sync_ozon_catalog, CatalogError
+    organization_id = await _organization_uuid(org_id, db)
+    await require_organization_role(organization_id, Role.ADMIN, current_user, db)
+    try:
+        return await sync_ozon_catalog(db, organization_id, current_user.id)
+    except PermissionError as exc:
+        await db.rollback()
+        raise HTTPException(403, str(exc)) from exc
+    except CatalogError as exc:
+        await db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(502, "Загрузка Ozon не завершена; данные не изменены") from exc
+
+
+@router.get("/ozon/listings")
+async def get_ozon_listings(org_id: str, db: AsyncSession = Depends(get_db)):
+    organization_id = await _organization_uuid(org_id, db)
+    rows = (await db.execute(select(MarketplaceListing, MarketplaceAccount)
+        .join(MarketplaceAccount, MarketplaceListing.marketplace_account_id == MarketplaceAccount.id)
+        .where(MarketplaceListing.organization_id == organization_id,
+               MarketplaceAccount.organization_id == organization_id,
+               MarketplaceAccount.marketplace == "ozon")
+        .order_by(MarketplaceListing.seller_sku))).all()
+    listing_ids = [listing.id for listing, account in rows]
+    variants = (await db.execute(select(ListingVariant).where(
+        ListingVariant.organization_id == organization_id,
+        ListingVariant.marketplace_listing_id.in_(listing_ids),
+    ))).scalars().all() if listing_ids else []
+    by_listing = {}
+    for variant in variants:
+        by_listing.setdefault(variant.marketplace_listing_id, []).append({
+            "id": str(variant.id), "variant_name": variant.variant_name,
+            "product_variant_id": str(variant.product_variant_id) if variant.product_variant_id else None,
+        })
+    return {"items": [{"id": str(listing.id), "marketplace": "ozon",
+        "external_listing_id": listing.external_listing_id, "seller_sku": listing.seller_sku,
+        "title": listing.title, "status": listing.status,
+        "product_id": str(listing.product_id) if listing.product_id else None,
+        "barcodes": [c["barcode"] for c in (listing.raw_identity or {}).get("barcode_history", []) if c.get("is_active")],
+        "fetched_at": (listing.raw_identity or {}).get("fetched_at"),
+        "variants": by_listing.get(listing.id, []),
+    } for listing, account in rows], "accounts": [{
+        "id": str(a.id), "catalog_sync": (a.settings or {}).get("catalog_sync")
+    } for a in (await db.execute(select(MarketplaceAccount).where(
+        MarketplaceAccount.organization_id == organization_id,
+        MarketplaceAccount.marketplace == "ozon"))).scalars().all()]}

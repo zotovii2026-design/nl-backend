@@ -44,4 +44,4 @@ def test_common_reference_is_reloaded_for_org_switches():
 
 
 def test_common_reference_asset_is_loaded():
-    assert "/static/js/common-reference.js?v=20261126-1" in TEMPLATE
+    assert "/static/js/common-reference.js?v=20261211-1" in TEMPLATE

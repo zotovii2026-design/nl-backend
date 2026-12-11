@@ -200,7 +200,7 @@ th.sortable.desc::after { content: ' ↓'; opacity: 1; }
 <script type="text/javascript" src="/static/js/opiu-grid.js?v=20260803-reference-style-tree"></script>
 <!-- Cost Grid Module -->
 <script type="text/javascript" src="/static/js/cost-grid.js?v=20260820-acquiring"></script>
-<script type="text/javascript" src="/static/js/common-reference.js?v=20261126-1"></script>
+<script type="text/javascript" src="/static/js/common-reference.js?v=20261211-1"></script>
 <script type="text/javascript" src="/static/js/nl-filters.js?v=20260809-filter-id1"></script>
 <script type="text/javascript" src="/static/js/ue-grid.js?v=20260820-fixes"></script>
 <script type="text/javascript" src="/static/js/promo-grid.js?v=20260708e"></script>
@@ -1584,6 +1584,7 @@ _sectionHTML.commonref = `
   <div id="common-reference-tabulator" style="min-height:260px;width:100%"></div>
 </div>
 <div id="common-reference-ozon-panel" style="display:none">
+<div style="padding:10px;display:flex;gap:12px;align-items:center"><button id="common-ozon-sync" class="btn btn-outline" onclick="syncCommonOzonCatalog()">Загрузить / обновить товары Ozon</button><span id="common-ozon-sync-status">Только чтение. Требуется включённый проверенный профиль Ozon.</span></div>
   <div id="common-reference-ozon-tabulator" style="min-height:260px;width:100%"></div>
 </div>
 <div id="common-reference-wb-panel">` + _sectionHTML.costprice + `</div>

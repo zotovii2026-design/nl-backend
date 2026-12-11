@@ -76,7 +76,7 @@ def test_existing_wb_models_remain_unchanged_by_new_model_module():
 def test_neutral_api_is_tenant_protected_and_matching_is_explicit():
     source = ROUTER_PATH.read_text(encoding="utf-8")
     assert "dependencies=[Depends(require_query_organization_access)]" in source
-    assert source.count("@router.get(") == 4
+    assert source.count("@router.get(") == 5
     assert '@router.post("/products/{product_id}/attach-listing"' in source
     assert "@router.put(" not in source
     assert "@router.patch(" not in source
@@ -87,9 +87,17 @@ def test_neutral_api_is_tenant_protected_and_matching_is_explicit():
 def test_neutral_api_does_not_expose_secrets_or_raw_identity():
     router_source = ROUTER_PATH.read_text(encoding="utf-8")
     schema_source = SCHEMA_PATH.read_text(encoding="utf-8")
-    for forbidden in ("api_key", "personal_token", "settings", "raw_identity"):
+    for forbidden in ("api_key", "personal_token", "encrypted_secret", "encrypted_client_id"):
         assert forbidden not in router_source
         assert forbidden not in schema_source
+    # Reading internal JSON for whitelisted barcode/sync fields must not expose it wholesale.
+    import ast
+    tree = ast.parse(router_source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            keys = {key.value for key in node.keys if isinstance(key, ast.Constant)}
+            assert not keys.intersection({"settings", "raw_identity", "snapshot", "secret", "client_id"})
+    assert "raw_identity" not in schema_source
 
 
 def test_neutral_router_is_registered():
