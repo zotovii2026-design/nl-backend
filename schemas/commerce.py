@@ -60,6 +60,7 @@ class ProductPageRead(BaseModel):
 
 class ListingAttachRequest(BaseModel):
     listing_id: UUID
+    product_variant_id: Optional[UUID] = None
     reason: Optional[str] = None
 
 
